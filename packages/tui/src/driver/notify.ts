@@ -10,6 +10,7 @@
  * is sent while the terminal is headless (tests, non-interactive runs).
  */
 import { isTerminalHeadless } from "@oh-my-pi/pi-utils/env";
+import { showDesktopToast } from "../vith/desktop-toast";
 import type { NotifyProtocol } from "./caps/identity";
 import { sendDesktopNotification, shouldDeliverDesktopNotification } from "./desktop-notify";
 import type { Env } from "./mux/detect";
@@ -75,6 +76,7 @@ export function sendNotification(message: string | TerminalNotification, target:
 	if (isNotificationSuppressed(target.env) || isTerminalHeadless()) return;
 	const sequence = formatNotification(message, target.protocol, target.rich);
 	const bell = target.protocol === "bell";
+	const toasted = bell && shouldDeliverDesktopNotification(target.env) && showDesktopToast(message);
 	const routed = routeMultiplexerNotification({
 		message,
 		env: target.env,
@@ -85,7 +87,7 @@ export function sendNotification(message: string | TerminalNotification, target:
 	target.write(sequence);
 	// BEL surfaces no toast on VTE-family terminals, Alacritty or bare xterm; the bell still
 	// rings for tmux monitor-bell, X11 urgency hints and audible bells.
-	if (bell && shouldDeliverDesktopNotification(target.env)) sendDesktopNotification(message);
+	if (bell && !toasted && shouldDeliverDesktopNotification(target.env)) sendDesktopNotification(message);
 }
 
 // ── OSC 99 ────────────────────────────────────────────────────────────────
