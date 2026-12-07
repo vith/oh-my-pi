@@ -42,6 +42,7 @@ import { appendImageLinks } from "../utils/image-temp";
 import { loadDirenvEnv } from "./direnv";
 import { attachShellTrace } from "../tools/shell-viz";
 import { buildNonInteractiveEnv } from "./non-interactive-env";
+import { endBashPeek, openBashPeek } from "../vith/bash-peek/registry";
 import { openDaemonTouch, type DaemonTouchRoute } from "../daemon/touch-client";
 import { TOUCH_ID_ENV, TOUCH_SOCK_ENV, TOUCH_SYNC_ENV, touchHookEnv } from "../eval/touch-hook/env";
 import { touchHookDir } from "../eval/touch-hook/stage";
@@ -1090,7 +1091,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				filesystem: options?.filesystem,
 				speech: options?.speech,
 				commands: options?.commands,
-				streams: options?.streams,
+				streams: openBashPeek(commandEnv.PI_TOOL_CALL_ID, options, settings),
 				trace: runTrace,
 			},
 			(err, chunk) => {
@@ -1100,6 +1101,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			},
 		);
 		options?.onStart?.(() => executionShell.pids());
+		endBashPeek(commandEnv.PI_TOOL_CALL_ID, runPromise, settings);
 
 		const winner = await Promise.race<
 			{ kind: "result"; result: ShellRunResult } | { kind: "timeout" } | { kind: "abort" }
