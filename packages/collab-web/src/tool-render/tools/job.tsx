@@ -28,7 +28,7 @@ interface JobSnapshotLike {
 
 interface CancelOutcomeLike {
 	id: string;
-	/** "cancelled" | "not_found" | "already_completed" | "failed". */
+	/** "cancelled" | "not_found" | "already_completed" upstream. */
 	status: string;
 }
 

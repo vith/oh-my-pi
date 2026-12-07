@@ -10,8 +10,8 @@ import taskSummaryTemplate from "../prompts/tools/task-summary.md" with { type: 
 import { AgentRegistry, isResumable } from "../registry/agent-registry";
 import { ASYNC_INLINE_RESULT_MAX_CHARS } from "../session/async-job-delivery";
 import { escapeHarnessTags } from "../session/harness-tags";
-import { formatBytes, formatDuration } from "@oh-my-pi/pi-tui/render/render-utils";
-import type { SingleResult } from "@oh-my-pi/pi-tui/tools/task";
+import { formatBytes, formatDuration } from "@oh-my-pi/pi-utils";
+import type { SingleResult } from "./task-details";
 
 /**
  * Largest output inlined whole. A cut output costs the parent a
@@ -53,16 +53,13 @@ export function formatTaskResultSummary(
 	result: SingleResult,
 	options: { totalDurationMs: number; mergeSummary?: string },
 ): string {
-	const status =
-		result.paused && !result.aborted && result.exitCode === 0 && !result.error
-			? "paused"
-			: result.aborted
-				? "cancelled"
-				: result.exitCode === 0 && result.error
-					? "merge failed"
-					: result.exitCode === 0
-						? "completed"
-						: `failed (exit ${result.exitCode})`;
+	const status = result.aborted
+		? "cancelled"
+		: result.exitCode === 0 && result.error
+			? "merge failed"
+			: result.exitCode === 0
+				? "completed"
+				: `failed (exit ${result.exitCode})`;
 	const output = formatResultOutputFallback(result);
 	// The preview prefers `output` over `stderr`, so a run that failed after
 	// streaming prose (provider stream error, missing yield) would otherwise
@@ -79,6 +76,8 @@ export function formatTaskResultSummary(
 			agentName: result.agent,
 			id: result.id,
 			status,
+			model: result.resolvedModel,
+			fallback: result.resolvedModelIsFallback === true,
 			duration: formatDuration(options.totalDurationMs),
 			abortReason: result.aborted ? escapeHarnessTags(result.abortReason ?? "") || undefined : undefined,
 			error: error === undefined ? undefined : escapeHarnessTags(error),
