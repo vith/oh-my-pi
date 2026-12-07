@@ -21,6 +21,7 @@ import * as toolsSettings from "../tools/settings";
 import * as sshSettings from "../ssh/settings";
 import * as lspSettings from "../lsp/settings";
 import * as execSettings from "../exec/settings";
+import * as vithBashPeekSettings from "../vith/bash-peek/settings";
 import * as evalSettings from "../eval/settings";
 import * as taskSettings from "../task/settings";
 import * as planModeSettings from "../plan-mode/settings";
@@ -67,6 +68,7 @@ const DOMAINS: readonly Readonly<Record<string, unknown>>[] = [
 	sshSettings,
 	lspSettings,
 	execSettings,
+	vithBashPeekSettings,
 	evalSettings,
 	taskSettings,
 	planModeSettings,
