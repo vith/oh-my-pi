@@ -359,7 +359,7 @@ The script handles version bump, CHANGELOG finalization, commit, tag, publish, a
 
 This checkout is the `vith/oh-my-pi` fork: upstream plus a few small patches, built into the Arch package `oh-my-pi-vith-git`.
 
-- Fork code lives under `packages/coding-agent/src/vith/` (tests under `packages/coding-agent/test/vith/`). Edits to upstream files MUST be single lines that call into that folder, so upstream merges conflict only on those lines.
+- Fork code lives under `packages/<package>/src/vith/` (tests under `packages/<package>/test/vith/`). Edits to upstream files MUST be single lines that call into that folder, so upstream merges conflict only on those lines.
 - Work on `feat/*` branches in `.worktrees/<name>`; merge into `integration` by pull request with a merge commit. NEVER commit directly on `integration`.
 - Upstream catch-up: merge the upstream release tag (or `main`) into `integration` through a pull request.
 - Package builds run `bun scripts/prepare-fork-build.ts`, which stamps the version `<upstream tag>+vith-fork.<commits since tag>.<12-character hash>`. NEVER create fork `v*` tags.

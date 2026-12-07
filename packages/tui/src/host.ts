@@ -36,6 +36,7 @@ import {
 } from "./term/backend";
 import type { Theme } from "./theme/contract";
 import type { FramePlan, InputEvent, TerminalDriver } from "./driver/contract";
+import { setDesktopToastMouse } from "./vith/desktop-toast";
 import type { MouseTracking } from "./driver/io";
 import { CURSOR_HIDE } from "./driver/output/ansi";
 import { logger } from "@oh-my-pi/pi-utils";
@@ -493,7 +494,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
 			requestFrame: () => backend.requestRender(),
 			setMouse(tracking) {
 				mouse = tracking;
-				driver.setMouse(tracking, options.screen?.() === "fullscreen");
+				setDesktopToastMouse(driver, tracking);
 				if (tracking === "off") backend.clearHover();
 			},
 			scroll: by => backend.scroll(by),
@@ -511,7 +512,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
 					// A fullscreen session that never wrote history has nothing to redraw on the normal
 					// screen (a reset would clear it at exit): its next frame paints the alternate screen whole.
 					const fullscreen = options.screen?.() === "fullscreen";
-					if (fullscreen) driver.setMouse(mouse, true);
+					setDesktopToastMouse(driver, mouse);
 					if (!fullscreen || backend.wroteHistory) driver.resetDisplay();
 					backend.start();
 				}

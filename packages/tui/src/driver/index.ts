@@ -14,6 +14,7 @@ import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
 import { guardTerminalOutput, releaseTerminalOutput, terminalOutputFd } from "@oh-my-pi/pi-utils/terminal-output-guard";
 import { TSP_APC_ID } from "@oh-my-pi/pi-wire";
 import { setJamoWidth } from "../text/width";
+import { desktopToastInput } from "../vith/desktop-toast";
 import { resolveJamoWidth } from "./caps/identity";
 import { isWsl } from "./caps/env";
 import type { FramePlan, InputEvent, ReplayListener, TerminalCapabilities, TerminalDriver } from "./contract";
@@ -166,6 +167,7 @@ export function createTerminalDriver(
 	// one, and one unsubscribed before its turn is skipped. A key that opens a page (Esc Esc's
 	// rewind) starts that page's backend mid-dispatch; a live Set would hand it the same key.
 	const deliver = (event: InputEvent): void => {
+		if (desktopToastInput(event)) return;
 		for (const listener of Array.from(inputListeners)) if (inputListeners.has(listener)) listener(event);
 	};
 	terminal.onInput(deliver);
