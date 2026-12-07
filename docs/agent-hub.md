@@ -79,19 +79,19 @@ For a normal local subagent, `Enter` or click focuses the main TUI on that agent
 
 Steering uses the normal prompt path, so the message and response are written to the subagent's persisted session history. While a subagent is focused, `Esc` returns to the main session; it does not interrupt the subagent.
 
-From a focused subagent view, `/jobs` and `/jobs full` list that agent's jobs and its subagents' jobs without cancellation controls. `/jobs follow <job-id>` opens the focused agent's own bash output fullscreen without steering it or switching back to the main session. `/jobs kill` remains a main-session command.
-
 Contexts without a local focusable session use the Hub's full-screen transcript viewer instead. This includes collab guests and advisor rows; advisor transcripts are read-only. The viewer incrementally tails the file-backed transcript and provides an input line only when the selected agent can be messaged. Sending there has the same semantics: revive if parked or killed, steer if running, and prompt if idle.
 
-## Pinned jump list
+## Pinned jump list and click to focus
 
 While subagents run, a pinned `Subagents` block above the editor lists every live agent — sync task calls and detached background spawns alike.
 
-The list stays short: it shows a few rows (`display.pinnedAgents: collapsed`, the default), lists everything (`full`), or hides entirely (`off`).
+The list stays short: it shows a few rows plus an expander (`display.pinnedAgents: collapsed`, the default), lists everything (`full`), or hides entirely (`off`). Clicking the expander toggles between the two while `tui.mouse` is on.
 
 Set `display.subagentLivePreview: true` to add a second line under each row showing what that agent is doing: its current tool call (or, between calls, the most recent one) with a one-line detail, plus the elapsed time once a call runs longer than five seconds. Off by default.
 
-The terminal owns scrolling and text selection in the main session; omp does not capture its mouse input. Open the fullscreen Hub with `Alt+A` to select and focus an agent. Mouse interaction inside fullscreen views does not change the main session's scrolling.
+Enable `tui.mouse` to click live subagent cards and jump-list rows directly in the main session, without opening the Hub first. A click focuses that card's most recent agent (a jump-list row focuses its exact agent); focusing a parked agent revives it. Hovering a live target lights it up first, so you can see what a click will open.
+
+Only rows currently in the live viewport are clickable — retired transcript rows live in terminal scrollback, where clicks cannot map back to content. Enabling capture changes terminal gestures while on: text selection becomes Shift+drag, and the terminal reports wheel ticks to omp instead of scrolling, so plain wheel scrolling stops; scroll with the terminal's keyboard scrollback keys or turn capture off. Off by default.
 
 ## Persisted agents and advisors
 
@@ -112,11 +112,10 @@ Agent Hub is the human-facing live session view. Adjacent commands and internal 
 
 `/agents` is a separate agent-definition/settings hub, not the live roster. It manages discovered agents, enable/disable state, model overrides, prewalk, and advisor selection.
 
-- `/jobs` opens the live jobs sheet in native mode and reports running/recent jobs in text mode. Both list the viewed agent's job tree. `/jobs full` reports full command lines; `/jobs kill <id>|all` cancels running jobs only from the main session. These do not replace the per-agent transcript or control view.
-- `/jobs follow <job-id>` opens a read-only, live bash-output tail for the viewed session; omit the id when exactly one bash job is running. Scrolling pauses following, End resumes it, and Escape closes the pane without stopping the job.
+- `/jobs` prints a snapshot of running and recently settled asynchronous tool jobs. It does not replace the per-agent transcript or control view. `/jobs kill <id>|all` cancels running jobs from the command line.
 - `history://<id>` gives the coding agent a concise transcript for a live/parked subagent or a retained on-disk transcript.
 - `agent://<id>` resolves a subagent's saved final output artifact; it is not the live transcript. Before that artifact exists, a registered agent resolves to its status, the `yield` payloads it has submitted so far, and its latest assistant text.
-- `write agent://<id>` steers or follows up with a normal subagent; `agent://all` broadcasts to visible live peers. Messaging a parked or killed subagent revives it. `read history://` lists registered agents and retained on-disk transcripts, refreshing the caller root's persisted roster first, the same as `history://<id>` lookups.
+- `write agent://<id>` steers or follows up with a normal subagent; `agent://all` broadcasts to visible live peers (main agent only; a subagent's broadcast is refused). Messaging a parked or killed subagent revives it. `read history://` lists registered agents and retained on-disk transcripts, refreshing the caller root's persisted roster first, the same as `history://<id>` lookups.
 - `read proc://` lists background jobs and project services; `read proc://<id>` inspects status/output without consuming delivery.
 
 Advisor rows are intentionally excluded from the agent-facing peer roster, `history://` index, and `agent://` messaging workflows.

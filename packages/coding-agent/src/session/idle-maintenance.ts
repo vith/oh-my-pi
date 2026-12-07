@@ -2,12 +2,11 @@
  * Idle maintenance owned by one session: the idle recap and idle compaction that run once the
  * session has been quiet for a while and its owner does not hold them back.
  *
- * A stretch of activity ends at `agent_end`. Its recap is armed once the run that produced the
- * `agent_end` has unwound and nothing is admitted, queued or scheduled; background work does not
- * hold it back. Idle compaction also waits until no background job or delivery can wake the
- * session. New activity, compaction, a session transition or disposal invalidates everything
- * captured before it: timers, the settling check and an in-flight recap, so a late reply can never
- * be announced.
+ * A stretch of activity ends at the run's `agent_end` (published once per run, after every wake
+ * source is gone). Recap and idle compaction are armed once that run has unwound and nothing is
+ * admitted, queued or scheduled. New activity, compaction, a session transition or disposal
+ * invalidates everything captured before it: timers, the settling check and an in-flight recap, so
+ * a late reply can never be announced.
  */
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { isPromptCachePersistent } from "@oh-my-pi/pi-catalog/compat/prompt-cache-persistent";
@@ -24,13 +23,11 @@ import {
 	cfgCompactionIdleThresholdTokens,
 	cfgCompactionIdleTimeoutSeconds,
 } from "./context-settings";
-import { isSessionSettled, type SessionSettleHost, waitForSessionSettlement } from "./session-settle";
+import { isSessionSettled, type SessionSettleState } from "./session-settle";
 
-/** Probes the owner of the session supplies. Re-read whenever work could start or a recap reply lands. */
+/** Probes the owner of the session supplies. Both are re-read whenever work could start. */
 export interface IdleMaintenanceOptions {
-	/** Whether this session still belongs to the requesting owner. Omitted for sessions without a view owner. */
-	isOwnerValid?: () => boolean;
-	/** True while the owner does not want autonomous work (for example a draft being composed). */
+	/** True while the owner does not want autonomous work (a draft being composed, the view left, startup unfinished). */
 	isBlocked?: () => boolean;
 	/** True while the owner has decided to start a turn it has not yet admitted (for example a scheduled goal continuation). */
 	scheduledTurn?: () => boolean;
@@ -39,7 +36,7 @@ export interface IdleMaintenanceOptions {
 }
 
 /** The session surface idle maintenance reads and drives. */
-export type IdleMaintenanceSession = SessionSettleHost &
+export type IdleMaintenanceSession = SessionSettleState &
 	Pick<
 		AgentSession,
 		| "settings"
@@ -49,7 +46,7 @@ export type IdleMaintenanceSession = SessionSettleHost &
 		| "model"
 		| "messages"
 		| "subscribe"
-		| "waitForIdle"
+		| "waitForRunEnd"
 		| "waitForAdmittedSubmissions"
 		| "getContextUsage"
 		| "getGoalModeState"
@@ -91,7 +88,6 @@ export class IdleMaintenance {
 	#check = 0;
 	/** The recap request in flight; aborted when it is no longer wanted. */
 	#recapRun: AbortController | undefined;
-	#recapManual = false;
 	#recapTimer: NodeJS.Timeout | undefined;
 	#compactionTimer: NodeJS.Timeout | undefined;
 	#disposed = false;
@@ -111,11 +107,8 @@ export class IdleMaintenance {
 	 * work that is no longer wanted and re-arm whatever the current stretch still owes, with a fresh delay.
 	 */
 	refresh(): void {
-		if (this.#disposed) return;
-		if (this.#recapRun && (!this.#isOwnerValid() || (!this.#recapManual && !this.#recapWanted()))) {
-			this.#cancelRecap();
-		}
-		if (!this.#pending) return;
+		if (this.#disposed || !this.#pending) return;
+		if (this.#recapRun && !this.#recapWanted()) this.#cancelRecap();
 		this.#schedule();
 	}
 
@@ -128,14 +121,6 @@ export class IdleMaintenance {
 		this.#clearTimers();
 		this.#check++;
 		this.#cancelRecap();
-	}
-
-	/** Request a recap independently of idle settings, drafts and the active turn. */
-	runRecap(): Promise<void> {
-		this.#cancelRecap();
-		clearTimeout(this.#recapTimer);
-		this.#recapTimer = undefined;
-		return this.#runRecap(true);
 	}
 
 	dispose(): void {
@@ -153,13 +138,7 @@ export class IdleMaintenance {
 				this.invalidate();
 				break;
 			case "agent_end":
-				// A manual side-channel request remains valid when the active turn settles.
-				if (this.#recapManual) {
-					this.#clearTimers();
-					this.#check++;
-				} else {
-					this.invalidate();
-				}
+				this.invalidate();
 				// Nothing was generated to recap: the stretch owes no recap, however its blockers change later.
 				this.#pending = { recap: priorMessageWasGenerated(event.messages), compaction: true };
 				this.#schedule();
@@ -177,45 +156,21 @@ export class IdleMaintenance {
 	#cancelRecap(): void {
 		this.#recapRun?.abort();
 		this.#recapRun = undefined;
-		this.#recapManual = false;
-	}
-
-	#isOwnerValid(): boolean {
-		return this.#options.isOwnerValid?.() !== false;
 	}
 
 	/** Compaction or a session transition is under way, or the owner does not want autonomous work. */
 	#isBlocked(): boolean {
 		const session = this.#session;
-		return (
-			!this.#isOwnerValid() ||
-			this.#options.isBlocked?.() === true ||
-			session.isCompacting ||
-			session.isSessionTransitioning
-		);
+		return this.#options.isBlocked?.() === true || session.isCompacting || session.isSessionTransitioning;
 	}
 
-	/**
-	 * Nothing is live, admitted, queued or scheduled. Background work may still wake the session: that holds
-	 * back only idle compaction (see {@link #isSettled}), as it did before the scheduler owned this work.
-	 */
-	#isQuiet(): boolean {
-		const session = this.#session;
-		return (
-			!session.isStreaming &&
-			!session.hasAdmittedSubmission &&
-			session.queuedMessageCount === 0 &&
-			this.#options.scheduledTurn?.() !== true
-		);
-	}
-
-	/** Quiet, and no background job or delivery can wake the session. */
+	/** No run is open, live, admitted, queued or scheduled. */
 	#isSettled(): boolean {
 		return isSessionSettled(this.#session, this.#options.scheduledTurn);
 	}
 
 	#recapWanted(): boolean {
-		return cfgRecap.get(this.#session.settings).enabled && !this.#isBlocked() && this.#isQuiet();
+		return cfgRecap.get(this.#session.settings).enabled && !this.#isBlocked() && this.#isSettled();
 	}
 
 	#contextTokens(): number {
@@ -224,7 +179,7 @@ export class IdleMaintenance {
 
 	/**
 	 * Restart the settling check for the current stretch, replacing any earlier one and the armed timers.
-	 * The check is launched off the caller's stack: the terminal `agent_end` is published while its own
+	 * The check is launched off the caller's stack: the run's `agent_end` is published while its own
 	 * prompt is still admitted, so it must wait for the authoritative barriers before judging the session.
 	 */
 	#schedule(): void {
@@ -239,20 +194,14 @@ export class IdleMaintenance {
 	async #armWhenQuiet(isCurrent: () => boolean): Promise<void> {
 		const session = this.#session;
 		for (;;) {
-			await session.waitForIdle();
+			await session.waitForRunEnd();
 			if (!isCurrent()) return;
 			if (!session.hasAdmittedSubmission) break;
 			await session.waitForAdmittedSubmissions();
 			if (!isCurrent()) return;
 		}
-		if (this.#isBlocked() || !this.#isQuiet()) return;
+		if (this.#isBlocked() || !this.#isSettled()) return;
 		this.#armRecap();
-		// Compacting while a background result is still due would rewrite the context that result wakes into.
-		const settled = await waitForSessionSettlement(session, {
-			isCurrent,
-			scheduledTurn: this.#options.scheduledTurn,
-		});
-		if (!settled || this.#isBlocked()) return;
 		this.#armCompaction();
 	}
 
@@ -344,7 +293,7 @@ export class IdleMaintenance {
 		this.#recapTimer = undefined;
 		if (!this.#pending?.recap || this.#recapRun) return;
 		if (this.#isBlocked()) return;
-		if (!this.#isQuiet()) {
+		if (!this.#isSettled()) {
 			this.#schedule();
 			return;
 		}
@@ -357,22 +306,14 @@ export class IdleMaintenance {
 	 * task anchor the request because the snapshot only carries conversation history. Quiet and unblocked state is
 	 * re-read when the reply lands, so a reply for a stretch that has since ended is never announced.
 	 */
-	async #runRecap(manual = false): Promise<void> {
-		const pending = this.#pending ?? (manual ? { recap: true, compaction: false } : undefined);
+	async #runRecap(): Promise<void> {
+		const pending = this.#pending;
 		const session = this.#session;
-		if (this.#disposed || !pending || !this.#isOwnerValid()) return;
-		if (manual) {
-			if (!session.model) throw new Error("No active model for recap");
-			if (session.messages.length === 0) throw new Error("No conversation to recap yet");
-			if (session.isCompacting || session.isSessionTransitioning) {
-				throw new Error("Recap unavailable while replacing conversation context");
-			}
-		}
+		if (!pending) return;
 		const run = new AbortController();
 		this.#recapRun = run;
-		this.#recapManual = manual;
 		try {
-			if (!session.model || (!manual && !priorMessageWasGenerated(session.messages))) {
+			if (!session.model || !priorMessageWasGenerated(session.messages)) {
 				this.#complete(pending, "recap");
 				return;
 			}
@@ -380,10 +321,10 @@ export class IdleMaintenance {
 				goal: this.#goalText() ?? "",
 				task: nextActionableTask(session.getTodoPhases())?.content ?? "",
 			});
-			const { replyText } = await session.runEphemeralTurn({ promptText, signal: run.signal });
-			if (this.#recapRun !== run || run.signal.aborted || !this.#isOwnerValid()) return;
-			if (!manual && this.#isBlocked()) return;
-			if (!manual && !this.#isQuiet()) {
+			const { replyText } = await session.runEphemeralTurn({ promptText, purpose: "recap", signal: run.signal });
+			if (this.#recapRun !== run || run.signal.aborted) return;
+			if (this.#isBlocked()) return;
+			if (!this.#isSettled()) {
 				this.#recapRun = undefined;
 				this.#schedule();
 				return;
@@ -396,13 +337,8 @@ export class IdleMaintenance {
 			if (run.signal.aborted) return;
 			this.#complete(pending, "recap");
 			logger.debug("Idle recap turn failed", { error: String(error) });
-			if (manual) throw error;
 		} finally {
-			if (this.#recapRun === run) {
-				this.#recapRun = undefined;
-				this.#recapManual = false;
-				if (manual) this.#schedule();
-			}
+			if (this.#recapRun === run) this.#recapRun = undefined;
 		}
 	}
 

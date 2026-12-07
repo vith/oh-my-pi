@@ -4,9 +4,9 @@
  * Tools can register handlers to:
  * - Extract structured data from their execution results
  * - Trigger subprocess termination on completion
- * - Provide custom rendering for realtime/final display
+ * - Show extracted data on the task card (`inline` / `final`, see {@link SubprocessToolView})
  */
-import { registerSubprocessToolRenderer, type SubprocessToolRenderer } from "@oh-my-pi/pi-tui/tools/subprocess";
+import { registerSubprocessToolView, type SubprocessToolView } from "../ui/tools/task/subprocess-views";
 
 /** Event from subprocess tool execution (parsed from JSONL) */
 export interface SubprocessToolEvent {
@@ -20,21 +20,18 @@ export interface SubprocessToolEvent {
 	isError?: boolean;
 }
 
-/** Terminal action requested by a successful subprocess tool result. */
-export type SubprocessTerminalDisposition = "terminate" | "pause";
-
 /** Handler for subprocess tool events */
-export interface SubprocessToolHandler<TData = unknown> extends SubprocessToolRenderer<TData> {
+export interface SubprocessToolHandler<TData = unknown> extends SubprocessToolView<TData> {
 	/**
 	 * Extract structured data from tool result.
 	 * Extracted data is accumulated in progress.extractedToolData[toolName][].
 	 */
 	extractData?: (event: SubprocessToolEvent) => TData | undefined;
 
-	/** Explicit terminal action; a pause ends this turn but preserves the session for revival. */
-	terminalDisposition?: (event: SubprocessToolEvent) => SubprocessTerminalDisposition | undefined;
-
-	/** Existing hard-termination hook; the explicit disposition takes precedence. */
+	/**
+	 * Whether this tool's completion should terminate the subprocess.
+	 * Return true to send SIGTERM after the tool completes.
+	 */
 	shouldTerminate?: (event: SubprocessToolEvent) => boolean;
 }
 
@@ -47,9 +44,9 @@ class SubprocessToolRegistryImpl {
 	 */
 	register<T>(toolName: string, handler: SubprocessToolHandler<T>): void {
 		this.#handlers.set(toolName, handler as SubprocessToolHandler);
-		registerSubprocessToolRenderer(toolName, {
-			renderInline: handler.renderInline,
-			renderFinal: handler.renderFinal,
+		registerSubprocessToolView(toolName, {
+			inline: handler.inline,
+			final: handler.final,
 		});
 	}
 
@@ -66,17 +63,7 @@ class SubprocessToolRegistryImpl {
 	hasHandler(toolName: string): boolean {
 		return this.#handlers.has(toolName);
 	}
-
-	/**
-	 * Get all registered tool names.
-	 */
-	getRegisteredTools(): string[] {
-		return Array.from(this.#handlers.keys());
-	}
 }
 
 /** Singleton registry instance */
 export const subprocessToolRegistry = new SubprocessToolRegistryImpl();
-
-/** Type helper for extracted tool data in progress/result */
-export type ExtractedToolData = Record<string, unknown[]>;
