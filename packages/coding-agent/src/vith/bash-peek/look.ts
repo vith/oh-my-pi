@@ -16,6 +16,12 @@ import { bashPeek } from "./registry";
 /** Longest command text in the peek's edges. */
 const MAX_COMMAND_CHARS = 60;
 
+/**
+ * The peek's fill: the theme's inset tool background, darker than the
+ * unfilled bash card above it so the two frames read as separate.
+ */
+const PEEK_BG = "toolSuccessBg";
+
 /** How many times the collapsed height an expanded card's peek shows. */
 const EXPANDED_FACTOR = 4;
 
@@ -49,7 +55,12 @@ function peekRows(node: UiNode, cx: PaintContext): string[] {
 			: `written to ${shortenPath(view.consumer)}`,
 	];
 	if (view.others > 0) facts.push(`${view.others} other ${view.others === 1 ? "stream" : "streams"}`);
-	return frameRows(theme, cx.width, { head, sections: [{ lines }], foot: theme.fg("dim", facts.join(sep)) });
+	return frameRows(theme, cx.width, {
+		head,
+		sections: [{ lines }],
+		foot: theme.fg("dim", facts.join(sep)),
+		bg: PEEK_BG,
+	});
 }
 
 defineToolLook("bash", {
