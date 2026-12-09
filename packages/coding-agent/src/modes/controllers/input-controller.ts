@@ -101,7 +101,6 @@ import {
 	cfgSpellingAutocorrect,
 	cfgSpellingTypoDetection,
 	isContinueShortcut,
-	TOOL_ACTIVITY_MODES,
 } from "../settings";
 import { type ConversationPosition, continuesConversation, conversationPosition } from "../utils/conversation-position";
 import { materializeImageChipLinks } from "../utils/ui-helpers";
@@ -3875,10 +3874,9 @@ export class InputController {
 		this.ctx.showStatus(`Tool output expansion: ${this.ctx.toolOutputExpanded ? "enabled" : "disabled"}`);
 	}
 
-	/** `app.tools.toggleVisibility`: tool activity detailed → concise → hidden → detailed. */
+	/** `app.tools.toggleVisibility`: tool activity detailed ↔ concise; `hidden` (settings only) → detailed. */
 	cycleToolActivity(): void {
-		const next =
-			TOOL_ACTIVITY_MODES[(TOOL_ACTIVITY_MODES.indexOf(this.ctx.toolActivity) + 1) % TOOL_ACTIVITY_MODES.length]!;
+		const next = this.ctx.toolActivity === "detailed" ? "concise" : "detailed";
 		this.ctx.toolActivity = next;
 		cfgDisplayToolActivity.set(this.ctx.settings, next);
 		// A new mode starts folded: Ctrl+O left on would draw every concise row as its full card.
