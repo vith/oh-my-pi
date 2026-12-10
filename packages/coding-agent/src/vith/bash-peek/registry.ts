@@ -3,14 +3,14 @@
  * (`| tail`, `| grep`) or a file redirect (`> log`) hid it from the card.
  *
  * The executor taps each run's pipes and redirected files ({@link openBashPeek});
- * the bash look reads the tap by tool call id ({@link bashPeek}) and draws it
- * under the card. The agent's own output is unchanged. Text is masked with the
- * run's secret masker, like the card's output.
+ * the bash card reads the tap by tool call id ({@link bashPeek}) and draws it
+ * as a section above its output until the run ends. The agent's own output is
+ * unchanged. Text is masked with the run's secret masker, like the card's output.
  */
 import { PipeStreams } from "@oh-my-pi/pi-natives";
 import type { Settings } from "../../config/settings";
 import { nativeShellStreams, type ShellStream } from "../../tools/shell-steps";
-import { cfgBashPeekEnabled, cfgBashPeekKeep, cfgBashPeekLines } from "./settings";
+import { cfgBashPeekEnabled, cfgBashPeekLines } from "./settings";
 
 /** Peeks remembered at once; the oldest is dropped first. */
 const MAX_PEEKS = 256;
@@ -37,8 +37,6 @@ export interface BashPeekView {
 
 /** A call's peek as the look reads it. */
 export interface BashPeek {
-	/** The run is still going: the stream can still change. */
-	readonly live: boolean;
 	/** Rows the collapsed peek shows. */
 	readonly lines: number;
 	/** Undefined until the run opened a stream. */
@@ -46,8 +44,8 @@ export interface BashPeek {
 }
 
 interface PeekEntry {
-	/** The run's tap; dropped once the run settled. */
-	streams: PipeStreams | undefined;
+	/** The run's tap. */
+	readonly streams: PipeStreams;
 	readonly sanitize: ((text: string) => string) | undefined;
 	readonly settings: Settings;
 	view: BashPeekView | undefined;
@@ -79,18 +77,12 @@ export function openBashPeek(
 	return streams;
 }
 
-/** Once `run` settles: keep the last shown text and drop the tap, or forget the call (`bash.peek.keep` off). */
-export function endBashPeek(toolCallId: string | undefined, run: Promise<unknown>, settings: Settings): void {
+/** Once `run` settles, forget the call: its card stops showing the peek. */
+export function endBashPeek(toolCallId: string | undefined, run: Promise<unknown>): void {
 	const entry = toolCallId ? peeks.get(toolCallId) : undefined;
-	if (!toolCallId || !entry?.streams) return;
+	if (!toolCallId || !entry) return;
 	const end = (): void => {
-		if (peeks.get(toolCallId) !== entry) return;
-		if (!cfgBashPeekKeep.get(settings)) {
-			peeks.delete(toolCallId);
-			return;
-		}
-		refresh(entry);
-		entry.streams = undefined;
+		if (peeks.get(toolCallId) === entry) peeks.delete(toolCallId);
 	};
 	void run.then(end, end);
 }
@@ -100,11 +92,10 @@ export function bashPeek(toolCallId: string): BashPeek | undefined {
 	const entry = peeks.get(toolCallId);
 	if (!entry) return undefined;
 	refresh(entry);
-	return { live: entry.streams !== undefined, lines: cfgBashPeekLines.get(entry.settings), view: entry.view };
+	return { lines: cfgBashPeekLines.get(entry.settings), view: entry.view };
 }
 
 function refresh(entry: PeekEntry): void {
-	if (!entry.streams) return;
 	const streams = nativeShellStreams(entry.streams);
 	const source = peekSource(streams, entry.shownId);
 	if (!source) return;
