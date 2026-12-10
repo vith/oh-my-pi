@@ -1101,7 +1101,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			},
 		);
 		options?.onStart?.(() => executionShell.pids());
-		endBashPeek(commandEnv.PI_TOOL_CALL_ID, runPromise, settings);
+		endBashPeek(commandEnv.PI_TOOL_CALL_ID, runPromise);
 
 		const winner = await Promise.race<
 			{ kind: "result"; result: ShellRunResult } | { kind: "timeout" } | { kind: "abort" }

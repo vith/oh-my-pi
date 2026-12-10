@@ -1,5 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { type PeekStreamInfo, peekSource } from "../../src/vith/bash-peek/registry";
+import { Settings } from "../../src/config/settings";
+import {
+	bashPeek,
+	endBashPeek,
+	openBashPeek,
+	type PeekStreamInfo,
+	peekSource,
+} from "../../src/vith/bash-peek/registry";
 
 function pipe(n: number, producer: string, consumer: string, open: boolean): PeekStreamInfo {
 	return { id: `pipe:${n}`, kind: "pipe", producer, consumer, open };
@@ -9,6 +16,17 @@ function file(n: number, producer: string, path: string): PeekStreamInfo {
 	return { id: `file:${n}`, kind: "file", producer, consumer: path, open: false };
 }
 
+describe("endBashPeek", () => {
+	it("drops the peek once the run settles, so the card stops drawing it", async () => {
+		openBashPeek("call-1", undefined, Settings.isolated());
+		const run = Promise.withResolvers<void>();
+		endBashPeek("call-1", run.promise);
+		expect(bashPeek("call-1")).toBeDefined();
+		run.resolve();
+		await run.promise;
+		expect(bashPeek("call-1")).toBeUndefined();
+	});
+});
 describe("peekSource", () => {
 	it("shows the open pipe of a single pipeline", () => {
 		const streams = [pipe(1, "make", "tail -n 1", true)];

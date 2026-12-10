@@ -3,7 +3,6 @@ import "./block";
 import "./default";
 import "./legacy";
 import "./bash";
-import "../../../vith/bash-peek/look";
 import "./tool-command";
 import "./ask";
 import "./grep";

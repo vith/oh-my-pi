@@ -13,7 +13,7 @@ export const cfgBashPeekEnabled = register({
 		group: "Bash",
 		label: "Output Peek",
 		description:
-			"Show live under a bash card what the command wrote before a pipe stage or file redirect hid it (the agent still gets only the filtered output)",
+			"Show live inside a running bash card what the command wrote before a pipe stage or file redirect hid it (the agent still gets only the filtered output)",
 	},
 });
 
@@ -38,17 +38,5 @@ export const cfgBashPeekLines = register({
 			{ value: "20", label: "20 rows" },
 			{ value: "40", label: "40 rows" },
 		],
-	},
-});
-
-export const cfgBashPeekKeep = register({
-	id: "bash.peek.keep",
-	type: "boolean",
-	default: true,
-	ui: {
-		tab: "shell",
-		group: "Bash",
-		label: "Keep Output Peek",
-		description: "Keep the output peek under the card after the command ends",
 	},
 });
