@@ -610,6 +610,7 @@ export class ToolCall {
 			context.frozen = this.#sealed() || (result !== undefined && !this.#partial() && !this.#backgroundParked());
 			context.expanded = this.#expanded();
 			context.previewLines = SHELL_PREVIEW_LINES;
+			context.toolCallId = this.#id();
 			const timeout =
 				args !== null && typeof args === "object" ? (args as { timeout?: unknown }).timeout : undefined;
 			if (typeof timeout === "number" && Number.isFinite(timeout))
