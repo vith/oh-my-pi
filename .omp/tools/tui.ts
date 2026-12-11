@@ -34,6 +34,7 @@ import type * as KittyVt from "kitty-vt-wasm";
 import type { Color, KittyEvent, KittyTerminal } from "kitty-vt-wasm";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { withoutHerdrPane } from "./vith/child-env";
 
 /** Minimal slice of the host schema builder (`omp.zod`) this tool uses. */
 interface Schema {
@@ -1140,7 +1141,7 @@ const factory = (omp: ToolHost) => {
 				const gatePath = join(dir, "spawn.gate");
 				const spawned = Bun.spawn(gated(gatePath, command), {
 					cwd: omp.cwd,
-					env: { ...process.env, ...env },
+					env: { ...withoutHerdrPane(process.env), ...env },
 					terminal: {
 						cols,
 						rows,
