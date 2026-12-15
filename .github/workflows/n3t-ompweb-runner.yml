@@ -1,0 +1,223 @@
+name: n3t ompweb runner
+
+# Builds the Linux ARM64 ompweb runner (`ompweb-omp`) for the n3t.work box from a
+# branch `n3t-runner/<ompweb runner version>`: the ompweb-dev fork's runner release
+# that ompweb pins, plus the box's patches on top. A green run publishes release
+# `v<that version>-n3t.<UTC commit time>.g<sha7>` with `ompweb-omp-linux-arm64`
+# and `ompweb-omp.sha256`; the box's pin updater picks the newest release whose
+# tag starts with ompweb's pinned runner tag and `-n3t.`.
+#
+# Same steps as that fork's omp.yml for one target only: the addon is
+# cross-compiled on x64, the runner is compiled there too, and it is smoke-tested
+# on an ARM64 machine before anything is published.
+on:
+   push:
+      branches: ["n3t-runner/**"]
+
+run-name: n3t runner ${{ github.ref_name }} ${{ github.sha }}
+
+permissions: {}
+
+concurrency:
+   group: n3t-runner-${{ github.ref }}
+   cancel-in-progress: true
+
+jobs:
+   version:
+      runs-on: ubuntu-24.04
+      timeout-minutes: 5
+      permissions:
+         contents: read
+      outputs:
+         tag: ${{ steps.version.outputs.tag }}
+         stamp: ${{ steps.version.outputs.stamp }}
+      steps:
+         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+           with:
+              ref: ${{ github.sha }}
+              persist-credentials: false
+              filter: blob:none
+              sparse-checkout: packages/utils/package.json
+              sparse-checkout-cone-mode: false
+         - id: version
+           shell: bash
+           env:
+              SHA: ${{ github.sha }}
+              BRANCH: ${{ github.ref_name }}
+           run: |
+              set -euo pipefail
+              base="${BRANCH#n3t-runner/}"
+              [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+-int\.[0-9]{12}\.g[0-9a-f]{7}$ ]] ||
+                { echo "branch $BRANCH does not name an ompweb runner version" >&2; exit 1; }
+              stamp="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M "$SHA").g${SHA:0:7}"
+              { echo "stamp=$stamp"; echo "tag=v$base-n3t.$stamp"; } >> "$GITHUB_OUTPUT"
+              echo "Release: v$base-n3t.$stamp" >> "$GITHUB_STEP_SUMMARY"
+
+   # Runs on ARM64 with the addon this run built: the tests load it.
+   check:
+      needs: [version, natives]
+      runs-on: ubuntu-24.04-arm
+      timeout-minutes: 30
+      permissions:
+         contents: read
+      steps:
+         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+           with:
+              ref: ${{ github.sha }}
+              persist-credentials: false
+         - uses: ./.github/actions/bun-install
+         - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+           with:
+              name: natives-linux-arm64
+              path: packages/natives/native
+         - name: Typecheck and test the patched areas
+           shell: bash
+           env:
+              STAMP: ${{ needs.version.outputs.stamp }}
+           run: |
+              set -euo pipefail
+              jq --arg s "$STAMP" '.version += "-int." + $s' packages/natives/package.json > "$RUNNER_TEMP/natives.json"
+              mv "$RUNNER_TEMP/natives.json" packages/natives/package.json
+              cd packages/coding-agent
+              bun run check:types
+              bun test test/date-cwd-reminder.test.ts
+
+   # The addon and runner carry `-int.<stamp>` versions like the fork's builds: the
+   # loader keys its extracted-addon cache by the addon's version.
+   natives:
+      needs: version
+      runs-on: ubuntu-24.04
+      timeout-minutes: 120
+      permissions:
+         contents: read
+      steps:
+         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+           with:
+              ref: ${{ github.sha }}
+              persist-credentials: false
+         - uses: ./.github/actions/bun-install
+         - id: disk
+           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+           with:
+              path: ~/.cache/omp-bazel-disk
+              key: bazel-disk-v1-linux-arm64-${{ hashFiles('Cargo.lock', 'MODULE.bazel.lock') }}
+              restore-keys: bazel-disk-v1-linux-arm64-
+         - id: bazel
+           uses: ./.github/actions/bazel-cache
+         - name: Use the bazel disk cache
+           shell: bash
+           env:
+              RC: ${{ steps.bazel.outputs.rc }}
+           run: |
+              echo "common --disk_cache=$HOME/.cache/omp-bazel-disk" >> "$RC"
+              touch "$RUNNER_TEMP/bazel-start"
+         - name: Build the native addon
+           shell: bash
+           env:
+              OMP_BAZEL_RC: ${{ steps.bazel.outputs.rc }}
+              STAMP: ${{ needs.version.outputs.stamp }}
+           run: |
+              set -euo pipefail
+              if [ "$(ulimit -Sn)" != unlimited ] && [ "$(ulimit -Sn)" -lt 65536 ]; then ulimit -Sn 65536 || true; fi
+              jq --arg s "$STAMP" '.version += "-int." + $s' packages/natives/package.json > "$RUNNER_TEMP/natives.json"
+              mv "$RUNNER_TEMP/natives.json" packages/natives/package.json
+              bun scripts/bazel-natives.ts linux-arm64 --dest packages/natives/native
+         - name: Prune unused bazel disk cache entries
+           if: success() && steps.disk.outputs.cache-hit != 'true'
+           shell: bash
+           run: |
+              find ~/.cache/omp-bazel-disk -type f ! -newer "$RUNNER_TEMP/bazel-start" -delete
+              du -sh ~/.cache/omp-bazel-disk
+         - if: success() && steps.disk.outputs.cache-hit != 'true'
+           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+           with:
+              path: ~/.cache/omp-bazel-disk
+              key: ${{ steps.disk.outputs.cache-primary-key }}
+         - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+           with:
+              name: natives-linux-arm64
+              path: packages/natives/native/*.node
+              retention-days: 1
+              if-no-files-found: error
+
+   runner:
+      needs: [version, natives]
+      runs-on: ubuntu-24.04
+      timeout-minutes: 30
+      permissions:
+         contents: read
+      steps:
+         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+           with:
+              ref: ${{ github.sha }}
+              persist-credentials: false
+         - uses: ./.github/actions/bun-install
+         - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+           with:
+              name: natives-linux-arm64
+              path: packages/natives/native
+         - name: Build the runner binary
+           shell: bash
+           env:
+              STAMP: ${{ needs.version.outputs.stamp }}
+           run: |
+              set -euo pipefail
+              for package in utils natives; do
+                jq --arg s "$STAMP" '.version += "-int." + $s' "packages/$package/package.json" > "$RUNNER_TEMP/$package.json"
+                mv "$RUNNER_TEMP/$package.json" "packages/$package/package.json"
+              done
+              bun packages/ompweb-runner/scripts/build-binary.ts linux-arm64
+         - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+           with:
+              name: ompweb-omp-linux-arm64
+              path: packages/ompweb-runner/release/ompweb-omp-linux-arm64
+              retention-days: 7
+              if-no-files-found: error
+
+   smoke:
+      needs: [runner]
+      runs-on: ubuntu-24.04-arm
+      timeout-minutes: 15
+      permissions: {}
+      steps:
+         - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+           with:
+              name: ompweb-omp-linux-arm64
+              path: runner
+         - name: Smoke the runner
+           shell: bash
+           run: |
+              set -euo pipefail
+              chmod +x runner/ompweb-omp-linux-arm64
+              runtime_dir="$(mktemp -d)"
+              info="$(HOME="$runtime_dir/home" XDG_DATA_HOME="$runtime_dir/xdg" runner/ompweb-omp-linux-arm64 --runner-info)"
+              jq -e '.protocol | type == "number"' <<< "$info" > /dev/null ||
+                { echo "--runner-info printed '$info'" >&2; exit 1; }
+              HOME="$runtime_dir/home" XDG_DATA_HOME="$runtime_dir/xdg" runner/ompweb-omp-linux-arm64 --smoke-test
+
+   release:
+      needs: [version, check, runner, smoke]
+      runs-on: ubuntu-24.04
+      timeout-minutes: 10
+      permissions:
+         contents: write
+      steps:
+         - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+           with:
+              name: ompweb-omp-linux-arm64
+              path: out
+         - name: Publish the release
+           shell: bash
+           env:
+              GH_TOKEN: ${{ github.token }}
+              TAG: ${{ needs.version.outputs.tag }}
+              SHA: ${{ github.sha }}
+              BRANCH: ${{ github.ref_name }}
+           run: |
+              set -euo pipefail
+              cd out
+              sha256sum ompweb-omp-linux-arm64 > ompweb-omp.sha256
+              base="v${BRANCH#n3t-runner/}"
+              gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$SHA" --title "$TAG" \
+                --notes "ompweb runner for the n3t.work box: ompweb-dev/oh-my-pi $base with the patches on branch $BRANCH (commit $SHA)." \
+                ompweb-omp-linux-arm64 ompweb-omp.sha256
