@@ -1,0 +1,24 @@
+name: "bun install (n3t runner builds)"
+description: >
+   Installs the bun that package.json pins, then runs `bun install --frozen-lockfile`.
+   Like bun-install without its actions/cache step: vith/oh-my-pi allows only
+   specific action commits, and that cache action is not one of them.
+
+runs:
+   using: composite
+   steps:
+      - name: Install pinned bun and dependencies
+        shell: bash
+        run: |
+           set -euo pipefail
+           want="$(sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' package.json)"
+           case "$want" in
+             '') echo "::error::could not read the pinned bun version from package.json" >&2; exit 1 ;;
+             '>='*) tag="" ;;
+             *) tag="bun-v$want" ;;
+           esac
+           export BUN_INSTALL="$HOME/.bun"
+           # An empty tag means the newest release, which a floor pin accepts.
+           curl -fsSL https://bun.sh/install | bash -s -- $tag
+           echo "$BUN_INSTALL/bin" >> "$GITHUB_PATH"
+           "$BUN_INSTALL/bin/bun" install --frozen-lockfile
