@@ -210,6 +210,7 @@ import { namespacedMCPToolNames } from "./mcp/namespaces";
 import { mapPromptArguments } from "./mcp/prompt-args";
 import { scopeMCPManager } from "./mcp/server-scope";
 import { MCP_CONNECTION_STATUS_EVENT_CHANNEL, type McpConnectionStatusEvent } from "./mcp/startup-events";
+import { mcpStartupBlocksSession } from "./mcp/startup-mode";
 import { resolveMCPToolAlias } from "./mcp/tool-bridge";
 import { createSessionMemoryRuntimeContext, resolveMemoryBackend } from "./memory-backend";
 import { cfgMemoryBackend } from "./memory-backend/settings";
@@ -3423,7 +3424,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		toolSession.syncMCPTools = options.syncMCPTools;
 		toolSession.enableMCP = enableMCP;
 		const ownsMCPDiscovery = enableMCP && !mcpManager && mcpServers === undefined;
-		const deferMCPDiscoveryForUI = ownsMCPDiscovery && options.hasUI === true;
+		const deferMCPDiscoveryForUI = ownsMCPDiscovery && options.hasUI === true && !mcpStartupBlocksSession();
 		const initialMcpManagerTools: CustomTool[] = [];
 		let startDeferredMCPDiscovery: ((liveSession: AgentSession) => Promise<void>) | undefined;
 		let startupMcpSuperseded = false;
