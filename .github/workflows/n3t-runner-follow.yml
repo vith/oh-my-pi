@@ -1,0 +1,93 @@
+name: n3t runner follow
+
+# The n3t.work box runs the ompweb runner that ompweb's newest release names
+# (`omp-runner.json`: an ompweb-dev/oh-my-pi tag), rebuilt with the box's patches
+# from branch `n3t-runner/<runner version>` by that branch's own workflow
+# (n3t-ompweb-runner.yml). When a new ompweb release names a runner with no such
+# branch yet, this creates it: the runner's tag plus the patch commits of the
+# newest existing n3t-runner branch, dropping any the tag already contains. It
+# pushes with the "n3t runner follow" deploy key (secret N3T_RUNNER_PUSH_KEY)
+# because a push with the workflow token starts no workflow and may not carry
+# upstream workflow-file changes. Patches that no longer apply fail this run;
+# port them by hand onto a branch of that name.
+on:
+   schedule:
+      # Before the box's nightly pin update (03:30 Europe/Warsaw); a build takes
+      # about 30 minutes.
+      - cron: "40 0 * * *"
+   workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+   group: n3t-runner-follow
+   cancel-in-progress: false
+
+jobs:
+   follow:
+      runs-on: ubuntu-24.04
+      timeout-minutes: 30
+      permissions:
+         contents: read
+      steps:
+         - name: Create the branch for ompweb's runner
+           shell: bash
+           env:
+              GH_TOKEN: ${{ github.token }}
+              PUSH_KEY: ${{ secrets.N3T_RUNNER_PUSH_KEY }}
+           run: |
+              set -euo pipefail
+              fail() { echo "::error::$1" >&2; exit 1; }
+              release="$(gh api repos/ompweb-dev/ompweb/releases/latest --jq .tag_name)"
+              runner="$(gh api "repos/ompweb-dev/ompweb/contents/omp-runner.json?ref=$release" --jq .content | base64 -d)"
+              runner_repo="$(jq -r .repo <<< "$runner")"
+              tag="$(jq -r .tag <<< "$runner")"
+              [ "$runner_repo" = ompweb-dev/oh-my-pi ] || fail "ompweb $release names runner repository $runner_repo"
+              [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+-int\.[0-9]{12}\.g[0-9a-f]{7})$ ]] ||
+                fail "ompweb $release names runner tag $tag, not a version this workflow knows"
+              version="${BASH_REMATCH[1]}"
+              branch="n3t-runner/$version"
+              echo "ompweb $release names runner $tag" >> "$GITHUB_STEP_SUMMARY"
+
+              git init -q work
+              cd work
+              git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+              git remote add runner https://github.com/ompweb-dev/oh-my-pi.git
+              for remote in origin runner; do
+                git config "remote.$remote.promisor" true
+                git config "remote.$remote.partialclonefilter" blob:none
+              done
+              versions="$(git ls-remote --heads origin 'refs/heads/n3t-runner/*' | sed 's|.*refs/heads/n3t-runner/||')"
+              if grep -qxF "$version" <<< "$versions"; then
+                echo "$branch exists; nothing to do" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              previous="$(sort -V <<< "$versions" | tail -n 1)"
+              [ -n "$previous" ] || fail "no n3t-runner branch to take the patches from"
+
+              git fetch -q --no-tags origin "refs/heads/n3t-runner/$previous:refs/remotes/origin/previous"
+              git fetch -q --no-tags runner "refs/tags/v$previous:refs/tags/v$previous" "refs/tags/$tag:refs/tags/$tag"
+              git config user.name "n3t runner follow"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git checkout -q -b "$branch" "$tag"
+              mapfile -t patches < <(git rev-list --reverse --no-merges "v$previous..origin/previous")
+              [ "${#patches[@]}" -gt 0 ] || fail "n3t-runner/$previous has no patch commits"
+              git cherry-pick --empty=drop "${patches[@]}" ||
+                fail "the patches of n3t-runner/$previous do not apply to $tag; port them by hand onto $branch"
+              {
+                echo "Patches from n3t-runner/$previous:"
+                echo '```'
+                git log --oneline "$tag..HEAD"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+
+              key="$RUNNER_TEMP/push-key"
+              known_hosts="$RUNNER_TEMP/known_hosts"
+              (umask 077 && printf '%s\n' "$PUSH_KEY" > "$key")
+              gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$known_hosts"
+              # An empty expected value refuses to overwrite a branch created meanwhile.
+              GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes" \
+                git push --force-with-lease="refs/heads/$branch:" \
+                "git@github.com:$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$branch"
+              rm -f "$key"
+              echo "Pushed $branch; its n3t-ompweb-runner.yml run builds and publishes the runner." >> "$GITHUB_STEP_SUMMARY"
