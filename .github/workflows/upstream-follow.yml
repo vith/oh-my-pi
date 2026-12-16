@@ -1,0 +1,221 @@
+name: Upstream follow
+
+# Catches `integration` up with each new upstream release and starts the
+# vith/arch-packages update sweep that builds oh-my-pi-vith-git from it.
+#
+# When can1357/oh-my-pi publishes a release `integration` does not contain yet,
+# this merges the release tag into `feat/catchup-<tag>` (`Merge upstream <tag>`),
+# runs `bun run check:ts` and the fork's tests against upstream's published
+# native addon for that release, pushes the branch and the tag (the package's
+# version comes from the tag), opens the catch-up pull request and merges it.
+# A merge conflict or failed check fails the run instead and pushes
+# `feat/catchup-<tag>` (at integration after a conflict, at the merge after a
+# failed check); do that catch-up by hand on the branch. A release whose
+# catch-up branch exists is skipped, so each blocked release fails one run.
+#
+# Credentials: secret UPSTREAM_FOLLOW_TOKEN, vith's fine-grained personal
+# access token for vith/oh-my-pi (contents, pull requests, workflows: write)
+# and vith/arch-packages (actions: write). The workflow token cannot be used:
+# it may not push or merge commits that change workflow files, and it cannot
+# start workflows in another repository.
+on:
+   schedule:
+      - cron: "25 */2 * * *"
+   workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+   group: upstream-follow
+   cancel-in-progress: false
+
+jobs:
+   catch-up:
+      runs-on: ubuntu-24.04
+      timeout-minutes: 60
+      permissions:
+         contents: read
+      outputs:
+         merged: ${{ steps.deliver.outputs.merged }}
+      steps:
+         - name: Find the upstream release to merge
+           id: release
+           shell: bash
+           env:
+              GH_TOKEN: ${{ github.token }}
+           run: |
+              set -euo pipefail
+              tag="$(gh api repos/can1357/oh-my-pi/releases/latest --jq .tag_name)"
+              [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::upstream's latest release is $tag, not a vX.Y.Z tag" >&2; exit 1; }
+              echo "Upstream's latest release: $tag" >> "$GITHUB_STEP_SUMMARY"
+              behind="$(gh api "repos/$GITHUB_REPOSITORY/compare/can1357:$tag...integration" --jq .behind_by)"
+              if [ "$behind" = 0 ]; then
+                echo "integration already contains $tag." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              if git ls-remote --exit-code --heads "https://github.com/$GITHUB_REPOSITORY.git" "feat/catchup-$tag" > /dev/null; then
+                echo "Skipped: branch feat/catchup-$tag exists; that catch-up is being done by hand." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+         - name: Check out integration
+           if: steps.release.outputs.tag
+           uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+           with:
+              ref: integration
+              fetch-depth: 0
+              persist-credentials: false
+
+         - name: Merge the release
+           if: steps.release.outputs.tag
+           shell: bash
+           env:
+              TAG: ${{ steps.release.outputs.tag }}
+           run: |
+              set -euo pipefail
+              git fetch -q --no-tags https://github.com/can1357/oh-my-pi.git "refs/tags/$TAG:refs/tags/$TAG"
+              git config user.name "upstream follow"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git checkout -q -b "feat/catchup-$TAG"
+              if ! git merge -q --no-ff "$TAG" -m "Merge upstream $TAG"; then
+                {
+                  echo "Merging $TAG into integration conflicts in:"
+                  echo
+                  # shellcheck disable=SC2016 # literal Markdown backticks
+                  git diff --name-only --diff-filter=U | sed 's/^/- `/; s/$/`/'
+                } > "$RUNNER_TEMP/blocked.md"
+                git merge --abort
+                exit 1
+              fi
+
+         - name: Install dependencies
+           if: steps.release.outputs.tag
+           uses: ./.github/actions/bun-install
+
+         - name: Check TypeScript
+           if: steps.release.outputs.tag
+           run: bun run check:ts
+
+         - name: Run the fork's tests
+           if: steps.release.outputs.tag
+           shell: bash
+           env:
+              TAG: ${{ steps.release.outputs.tag }}
+           run: |
+              set -euo pipefail
+              # The fork changes no Rust code, so upstream's published addon for
+              # this release is the one the package build will compile.
+              if ! git diff --quiet "$TAG" HEAD -- crates Cargo.toml Cargo.lock rust-toolchain.toml; then
+                echo "The fork now changes Rust code, so upstream's published native addon does not match it." > "$RUNNER_TEMP/blocked.md"
+                exit 1
+              fi
+              npm pack --silent --pack-destination "$RUNNER_TEMP" "@oh-my-pi/pi-natives-linux-x64@${TAG#v}" > /dev/null
+              tar -xzf "$RUNNER_TEMP/oh-my-pi-pi-natives-linux-x64-${TAG#v}.tgz" -C "$RUNNER_TEMP" package/pi_natives.linux-x64.node
+              mv "$RUNNER_TEMP/package/pi_natives.linux-x64.node" packages/natives/native/pi_natives.linux-x64.node
+              bun test packages/*/test/vith/ ./.omp/tests/tui.test.ts
+              rm packages/natives/native/pi_natives.linux-x64.node
+
+         - name: Push, open and merge the catch-up pull request
+           id: deliver
+           if: steps.release.outputs.tag
+           shell: bash
+           env:
+              GH_TOKEN: ${{ secrets.UPSTREAM_FOLLOW_TOKEN }}
+              TAG: ${{ steps.release.outputs.tag }}
+           run: |
+              set -euo pipefail
+              branch="feat/catchup-$TAG"
+              git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+                push -q "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$branch" "refs/tags/$TAG"
+              run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+              cat > "$RUNNER_TEMP/pr-body.md" <<EOF
+              ## What
+
+              Merges upstream $TAG into the fork's \`integration\` branch. The merge applied without conflicts.
+
+              ## Why
+
+              Keeps the fork current with upstream so the installed \`oh-my-pi-vith-git\` package is built from $TAG plus the fork's patches.
+
+              ## Testing
+
+              Run by the upstream follow workflow ($run_url):
+
+              - \`bun install --frozen-lockfile\` and \`bun run check:ts\`: passed.
+              - Fork tests and the \`tui\` tool tests (\`bun test packages/*/test/vith/ ./.omp/tests/tui.test.ts\`, using upstream's published ${TAG#v} native addon): passed.
+              - The native addon and the package are built later by the arch-packages candidate build.
+
+              ---
+
+              - [x] \`bun check\` passes (TypeScript half, \`bun run check:ts\`; Rust checks not run)
+              - [x] Tested locally (in the workflow run above)
+              - [ ] CHANGELOG updated with the required attribution (if user-facing; internal issue fixes use issue links, external contributions add the PR link and contributor credit after creation) — not applicable: upstream merge, upstream changelogs kept as-is
+              EOF
+              title="chore: catch up upstream $TAG"
+              url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base integration --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md")"
+              number="${url##*/}"
+              author="$(gh pr view "$url" --json author --jq .author.login)"
+              gh pr merge "$url" --merge --match-head-commit "$(git rev-parse HEAD)" \
+                --subject "Merge PR #$number: $title (@$author)" --body ""
+              echo "Merged $url" >> "$GITHUB_STEP_SUMMARY"
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+
+         - name: Push the blocked catch-up branch
+           if: failure() && steps.release.outputs.tag
+           shell: bash
+           env:
+              GH_TOKEN: ${{ secrets.UPSTREAM_FOLLOW_TOKEN }}
+              TAG: ${{ steps.release.outputs.tag }}
+           run: |
+              set -euo pipefail
+              # HEAD is integration after a conflict (the merge was aborted) and
+              # the merge after a failed check.
+              branch="feat/catchup-$TAG"
+              git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+                push -q "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$branch" "refs/tags/$TAG"
+              {
+                if [ -f "$RUNNER_TEMP/blocked.md" ]; then cat "$RUNNER_TEMP/blocked.md"; else echo "A step of the catch-up failed."; fi
+                echo
+                echo "Pushed \`$branch\`; do this catch-up by hand on it. Later runs skip $TAG."
+              } >> "$GITHUB_STEP_SUMMARY"
+
+   package:
+      needs: catch-up
+      if: needs.catch-up.outputs.merged == 'true'
+      runs-on: ubuntu-24.04
+      timeout-minutes: 55
+      permissions: {}
+      steps:
+         - name: Run the package update sweep
+           shell: bash
+           env:
+              GH_TOKEN: ${{ secrets.UPSTREAM_FOLLOW_TOKEN }}
+           run: |
+              set -euo pipefail
+              # The sweep fails when vith/arch-packages main moves while it runs
+              # ("discovery base changed; rerun sweep") or on runner hiccups; a
+              # rerun is the documented recovery. It opens the oh-my-pi-vith-git
+              # update pull request, whose candidate build then runs by itself.
+              repo=vith/arch-packages
+              for attempt in 1 2 3; do
+                [ "$attempt" = 1 ] || sleep 240
+                start="$(date -u +%FT%TZ)"
+                gh workflow run update.yml --repo "$repo" --ref main
+                run=""
+                for _ in $(seq 30); do
+                  sleep 10
+                  run="$(gh run list --repo "$repo" --workflow update.yml --event workflow_dispatch --limit 10 \
+                    --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$start\")] | last | .databaseId // empty")"
+                  [ -z "$run" ] || break
+                done
+                [ -n "$run" ] || { echo "::error::the dispatched sweep did not appear" >&2; exit 1; }
+                url="https://github.com/$repo/actions/runs/$run"
+                if gh run watch "$run" --repo "$repo" --exit-status --interval 30 > /dev/null; then
+                  echo "Sweep succeeded: $url" >> "$GITHUB_STEP_SUMMARY"
+                  exit 0
+                fi
+                echo "Sweep attempt $attempt failed: $url" >> "$GITHUB_STEP_SUMMARY"
+              done
+              echo "::error::the package update sweep failed three times" >&2
+              exit 1

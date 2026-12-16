@@ -362,6 +362,6 @@ This checkout is the `vith/oh-my-pi` fork: upstream plus a few small patches, bu
 
 - Fork code lives under `packages/<package>/src/vith/` (tests under `packages/<package>/test/vith/`). Edits to upstream files MUST be single lines that call into that folder, so upstream merges conflict only on those lines.
 - Work on `feat/*` branches in `.worktrees/<name>`; merge into `integration` by pull request with a merge commit. NEVER commit directly on `integration`.
-- Upstream catch-up: merge the upstream release tag (or `main`) into `integration` through a pull request.
+- Upstream catch-up: merge the upstream release tag (or `main`) into `integration` through a pull request. `.github/workflows/upstream-follow.yml` does this automatically for each upstream release and starts the arch-packages build; a conflict or failed check fails its run and pushes `feat/catchup-<tag>` for the catch-up by hand.
 - Package builds run `bun scripts/prepare-fork-build.ts`, which stamps the version `<upstream tag>+vith-fork.<commits since tag>.<12-character hash>`. NEVER create fork `v*` tags.
 - The "Releasing" steps above are upstream's and do not apply to the fork. Do not edit changelogs for fork changes.
