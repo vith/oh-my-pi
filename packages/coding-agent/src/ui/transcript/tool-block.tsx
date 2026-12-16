@@ -862,6 +862,8 @@ export interface ToolNodeProps {
 	readonly collapsed?: boolean;
 	readonly preview?: ToolPreviewProp;
 	readonly tone?: TspTone;
+	/** The call ran out its time with nothing to show: the head strikes its icon through. */
+	readonly expired?: boolean;
 	readonly hidden?: boolean;
 	readonly tools?: ToolView["tools"];
 	/** The model's intent line (the call's `i` arg): Tern shows it while running and as the head's tooltip. */
@@ -1017,6 +1019,7 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 		collapsed,
 		preview,
 		tone,
+		expired: view?.expired === true ? true : undefined,
 		hidden: input.hidden || presentation === "hidden" ? true : undefined,
 		tools: view?.tools,
 		intent: callIntent(input.args),
@@ -1177,6 +1180,7 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 			collapsed={prop("collapsed")}
 			preview={prop("preview")}
 			tone={prop("tone")}
+			expired={prop("expired")}
 			hidden={prop("hidden")}
 			tools={prop("tools")}
 			intent={prop("intent")}
