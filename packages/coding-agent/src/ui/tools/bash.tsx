@@ -42,7 +42,6 @@ import {
 	shellLineText,
 	stripRawOutputNotice,
 } from "./run";
-import { BashPeekNode } from "../../vith/bash-peek/node";
 
 /** Shell result details the presenter reads. */
 export interface BashDetails {
@@ -506,7 +505,6 @@ export function shellPresenter<TArgs>(config: ShellConfig<TArgs>): ToolPresenter
 						) : (
 							<RunInput source={cmd.text} role="omp.tool.bash.command" lang="bash" wrap />
 						)}
-						{started && !state.cancelled && <BashPeekNode context={state.renderContext} />}
 						{started && <RunFoot state={state.cancelled ? "cancelled" : "running"} elapsedMs={state.elapsedMs} />}
 					</RunBox>
 				),
@@ -586,7 +584,6 @@ export function shellPresenter<TArgs>(config: ShellConfig<TArgs>): ToolPresenter
 						<RunInput source={cmd.text} role="omp.tool.bash.command" lang="bash" wrap />
 					)}
 					{commandNodes}
-					{live && <BashPeekNode context={state.renderContext} />}
 					{followed && <RunSource label={followed.label} role="omp.tool.bash.source" />}
 					{!sole && output.trim().length > 0 && (
 						<RunOutput output={output} role="omp.tool.bash.output" previewLines={previewLines} />

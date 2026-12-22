@@ -34,7 +34,6 @@ import {
 import { defineToolLook, isExpanded, toolProps } from "./look";
 import { shellVizRows } from "./shell-viz";
 import { toolCommandRows } from "./tool-command";
-import { bashPeekSections } from "../../../vith/bash-peek/section";
 
 /** A child of `node` by key, searched depth-first. */
 export function findChild(node: UiNode, key: string): UiNode | undefined {
@@ -117,7 +116,6 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 		heading: header === undefined ? Math.max(1, tags.lastIndexOf("command") + 1) : 1,
 	});
 	const command = { lines: inputRows, tags: inputRows.map(() => "command") };
-	const peek = bashPeekSections(node, cx);
 	if (!term.result) {
 		// A call sealed while running keeps the time it ran.
 		const elapsed =
@@ -130,7 +128,7 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 			frameRows(
 				theme,
 				width,
-				{ head: header, sections: [command, ...peek], foot, border: "accent", bg: "toolPendingBg" },
+				{ head: header, sections: [command], foot, border: "accent", bg: "toolPendingBg" },
 				tags,
 			),
 		);
@@ -167,7 +165,6 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 				head: header,
 				sections: [
 					command,
-					...peek,
 					...((term.sole || printed.trim().length > 0) && shown.length === 0
 						? []
 						: [{ label: theme.fg("toolTitle", term.source ?? "Output"), lines: shown }]),
