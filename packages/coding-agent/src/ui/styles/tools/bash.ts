@@ -2,7 +2,8 @@
  * `bash`: a shell call as one rounded frame.
  *
  * The command (dim `$ cd … && ENV=…` prefix, highlighted command) on top,
- * an `Output` section with the cards of the tool commands the run invoked
+ * an `Output` section (named for the pipe or redirected file it shows instead,
+ * `term.source`) with the cards of the tool commands the run invoked
  * and then the output's tail, and the facts in the bottom
  * edge: the live clock while running, then wall time / timeout, job and
  * service state, exit code. A call still waiting is tinted and accent-ruled;
@@ -33,7 +34,6 @@ import {
 import { defineToolLook, isExpanded, toolProps } from "./look";
 import { shellVizRows } from "./shell-viz";
 import { toolCommandRows } from "./tool-command";
-import { bashPeekSections } from "../../../vith/bash-peek/section";
 
 /** A child of `node` by key, searched depth-first. */
 export function findChild(node: UiNode, key: string): UiNode | undefined {
@@ -116,7 +116,6 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 		heading: header === undefined ? Math.max(1, tags.lastIndexOf("command") + 1) : 1,
 	});
 	const command = { lines: inputRows, tags: inputRows.map(() => "command") };
-	const peek = bashPeekSections(node, cx);
 	if (!term.result) {
 		// A call sealed while running keeps the time it ran.
 		const elapsed =
@@ -129,7 +128,7 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 			frameRows(
 				theme,
 				width,
-				{ head: header, sections: [command, ...peek], foot, border: "accent", bg: "toolPendingBg" },
+				{ head: header, sections: [command], foot, border: "accent", bg: "toolPendingBg" },
 				tags,
 			),
 		);
@@ -166,10 +165,9 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 				head: header,
 				sections: [
 					command,
-					...peek,
 					...((term.sole || printed.trim().length > 0) && shown.length === 0
 						? []
-						: [{ label: theme.fg("toolTitle", "Output"), lines: shown }]),
+						: [{ label: theme.fg("toolTitle", term.source ?? "Output"), lines: shown }]),
 				],
 				foot: stats.length > 0 ? stats.join(theme.fg("dim", theme.symbols.symbol("sep.dot"))) : undefined,
 				border,
