@@ -66,11 +66,16 @@ jobs:
               [ -n "$previous" ] || fail "no n3t-runner branch to take the patches from"
 
               git fetch -q --no-tags origin "refs/heads/n3t-runner/$previous:refs/remotes/origin/previous"
-              git fetch -q --no-tags runner "refs/tags/v$previous:refs/tags/v$previous" "refs/tags/$tag:refs/tags/$tag"
+              git fetch -q --no-tags runner "refs/tags/$tag:refs/tags/$tag"
+              # ompweb-dev deletes old runner tags; the version ends in the tagged commit,
+              # which the previous branch's history still contains.
+              base="$(git rev-parse --verify -q "${previous##*.g}^{commit}")" &&
+                git merge-base --is-ancestor "$base" origin/previous ||
+                fail "n3t-runner/$previous is not based on the runner commit its name ends in"
               git config user.name "n3t runner follow"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
               git checkout -q -b "$branch" "$tag"
-              mapfile -t patches < <(git rev-list --reverse --no-merges "v$previous..origin/previous")
+              mapfile -t patches < <(git rev-list --reverse --no-merges "$base..origin/previous")
               [ "${#patches[@]}" -gt 0 ] || fail "n3t-runner/$previous has no patch commits"
               git cherry-pick --empty=drop "${patches[@]}" ||
                 fail "the patches of n3t-runner/$previous do not apply to $tag; port them by hand onto $branch"
