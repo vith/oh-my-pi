@@ -8,6 +8,7 @@ import { canonicalKeyId } from "../../config/keybindings/key-id";
 import type { KeybindingsManager } from "../../config/keybindings/keybindings";
 import { keyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
 import { formatKeyHint, formatKeyHints } from "./hints";
+import { forkHotkeyGroups } from "../../vith/hotkeys";
 
 /** One piece of a shortcut cell: key alternatives (ids like `ctrl+r`; none: unbound), a typed token (`#<number>`), or prose. */
 export type HotkeyPart = { readonly keys: readonly string[] } | { readonly token: string } | { readonly text: string };
@@ -31,7 +32,8 @@ function cell(part: HotkeyPart): string {
 }
 
 /** The shortcut groups (Navigation, Editing, Other), built from the effective bindings. */
-export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
+export const hotkeyGroups = (keybindings: KeybindingsManager) => forkHotkeyGroups(upstreamHotkeyGroups(keybindings));
+function upstreamHotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 	const isMac = keyHintPlatform() === "darwin";
 	const act = (action: Keybinding): HotkeyPart => ({ keys: keybindings.keysFor(action) });
 	const keys = (...ids: string[]): HotkeyPart => ({ keys: ids });
@@ -105,8 +107,9 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 				{ keys: [act("app.plan.toggle")], action: "Toggle plan mode" },
 				{ keys: [act("app.history.search")], action: "Search prompt history" },
 				{ keys: [act("app.tools.expand")], action: "Toggle tool output expansion" },
-				{ keys: [act("app.tools.toggleVisibility")], action: "Toggle tool activity (detailed or concise)" },
-				{ keys: [act("app.btw.fold")], action: "Minimize / expand the latest aside or /btw note" },
+				{ keys: [act("app.btw.fold")], action: "Fold / expand the latest aside or /btw note" },
+				{ keys: [keys("tab")], action: "Fold the open aside (empty prompt, Steering Target: aside)" },
+				{ keys: [act("app.tools.toggleVisibility")], action: "Cycle tool activity (detailed, concise, hidden)" },
 				{
 					keys: [act("app.links.hint")],
 					action: "Pick an extension link on screen by its tag; press again to browse the whole transcript",
